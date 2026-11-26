@@ -30,7 +30,8 @@ jobs:
           ruff check engine
           ruff format --check engine
       - name: Type check
-        run: mypy engine/phantom_state
+        working-directory: engine
+        run: mypy phantom_state
       - name: Tests
         working-directory: engine
         run: pytest
