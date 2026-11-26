@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: Engine (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: engine/pyproject.toml
+      - name: Install
+        run: pip install -e "engine[dev]"
+      - name: Lint
+        run: |
+          ruff check engine
+          ruff format --check engine
+      - name: Type check
+        run: mypy engine/phantom_state
+      - name: Tests
+        working-directory: engine
+        run: pytest
+      - name: Scan the examples
+        run: |
+          for f in examples/*.yaml; do phantom validate "$f"; done
+          phantom scan examples/confused-deputy-cache.yaml --engines explicit,symbolic -f sarif -o phantom.sarif
+          phantom scan examples/reports-platform-fixed.yaml --fail-on low
+          phantom diff examples/confused-deputy-cache.yaml examples/reports-platform-fixed.yaml --engines explicit --fail-on-regression
+
+  postgres:
+    name: API on PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: phantom
+          POSTGRES_USER: phantom
+          POSTGRES_PASSWORD: phantom
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U phantom" --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "engine[dev]"
+      - name: Apply db/init.sql
+        run: psql "postgresql://phantom:phantom@localhost:5432/phantom" -f db/init.sql
+      - name: API tests against PostgreSQL
+        working-directory: engine
+        env:
+          PHANTOM_TEST_DATABASE_URL: postgresql+psycopg://phantom:phantom@localhost:5432/phantom
+        run: pytest tests/test_interfaces.py -k api
+
+  typescript:
+    name: SDK and dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: A model built with the SDK is accepted by the engine
+        run: |
+          pip install -e engine
+          npx tsx sdk/examples/reports-platform.ts > sdk-model.yaml
+          phantom validate sdk-model.yaml
+          phantom scan sdk-model.yaml --engines explicit -f json -o sdk-report.json
+          python -c "import json; r = json.load(open('sdk-report.json')); assert r['summary']['findings'] == 7, r['summary']"
+
+  docker:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    needs: [engine, typescript]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start
+        run: docker compose up --build -d --wait --wait-timeout 300
+      - name: Scan through the dashboard proxy
+        run: |
+          curl -fsS http://127.0.0.1:8080/ | grep -q "PHANTOM STATE"
+          curl -fsS http://127.0.0.1:8080/api/health
+          python3 - <<'EOF'
+          import json, urllib.request
+          source = open("examples/confused-deputy-cache.yaml").read()
+          req = urllib.request.Request(
+              "http://127.0.0.1:8080/api/scans?wait=true",
+              data=json.dumps({"source": source, "options": {"engines": ["explicit", "symbolic"]}}).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          scan = json.load(urllib.request.urlopen(req, timeout=300))
+          assert scan["status"] == "completed", scan
+          assert scan["report"]["summary"]["findings"] == 7, scan["report"]["summary"]
+          print("scan stored in", json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/health"))["database"])
+          EOF
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down -v

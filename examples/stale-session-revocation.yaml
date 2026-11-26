@@ -1,0 +1,56 @@
+# Role revocation that never reaches the session.
+#
+# Sign-in copies the user's roles into the session token. Revoking a role
+# updates the directory immediately, and both services authorise every request.
+# But they authorise against the *token*, so for as long as the session lives,
+# a revoked release manager can still approve and execute production deploys.
+phantom: 1
+name: Deployment pipeline (stale session after revocation)
+description: >
+  A deploy API and an asynchronous deploy worker. Both check permissions, but
+  against the roles copied into the session at sign-in.
+
+security:
+  roles:
+    engineer:        { permissions: [pipeline:read] }
+    release-manager: { permissions: [pipeline:deploy], inherits: [engineer] }
+
+  users:
+    dana: { roles: [release-manager] }  # about to be moved to another team
+    erik: { roles: [engineer] }
+
+  resources:
+    prod-pipeline:
+      read: pipeline:read
+      write: pipeline:deploy
+      sensitivity: critical
+
+  services:
+    deploy-api:    { permissions: [] }
+    deploy-worker: { permissions: [] }
+
+  endpoints:
+    view-pipeline:
+      service: deploy-api
+      route: GET /pipelines/{id}
+      authorize: { permission: resource.read }
+      effects: [disclose]
+
+    approve-deploy:
+      service: deploy-api
+      route: POST /pipelines/{id}/deploy
+      authorize: { permission: resource.write, source: session }  # roles from the token
+      effects:
+        - forward: { to: execute-deploy, identity: caller }
+
+    execute-deploy:
+      service: deploy-worker
+      kind: internal
+      route: queue://deploys
+      authorize: { permission: resource.write, subject: identity, source: session }
+      effects: [modify]
+
+  lifecycle:
+    logout: true
+    revocation: true                # an administrator may revoke roles at any time
+    revocation_ends_sessions: false # ... but sessions keep running

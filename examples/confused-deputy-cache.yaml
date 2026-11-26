@@ -1,0 +1,71 @@
+# The scenario that motivates PHANTOM STATE.
+#
+#   1. A user with limited permissions calls the public reports API.
+#   2. The API forwards the request to the report renderer using its own,
+#      elevated service account (the renderer trusts whoever calls it).
+#   3. The renderer stores the rendered report in a shared edge cache,
+#      keyed only by the report URL.
+#
+# Every component works as designed and none of them reports an error. Yet the
+# combination lets a viewer — even one from another company — read payroll data.
+phantom: 1
+name: Reports platform (confused deputy + shared cache)
+description: >
+  Three services cooperate to render reports. Each one is individually correct;
+  together they leak payroll data across roles and tenants.
+
+security:
+  tenants: [acme, globex]
+
+  roles:
+    viewer:
+      permissions: [reports:read]
+    hr-analyst:
+      permissions: [payroll:read]
+      inherits: [viewer]
+
+  users:
+    alice:   { roles: [hr-analyst], tenant: acme }    # legitimately reads acme payroll
+    bob:     { roles: [viewer],     tenant: acme }    # may only read reports
+    mallory: { roles: [viewer],     tenant: globex }  # another customer
+
+  resources:
+    acme-payroll:  { tenant: acme, read: payroll:read, sensitivity: critical }
+    acme-q3-sales: { tenant: acme, read: reports:read, sensitivity: medium }
+
+  services:
+    reports-api:     { permissions: [reports:read, payroll:read] }  # over-privileged service account
+    report-renderer: { permissions: [] }
+    edge-cache:      { permissions: [] }
+
+  stores:
+    rendered-cache: { scope: global }  # key = URL only
+
+  endpoints:
+    get-report:
+      service: reports-api
+      route: GET /reports/{id}
+      auth: session
+      authorize: { permission: reports:read }   # "can this user use the reports API?"
+      effects:
+        - forward: { to: render, identity: service }
+
+    render:
+      service: report-renderer
+      kind: internal
+      route: POST /internal/render
+      authorize: { permission: resource.read, subject: identity }  # checks the *caller's* identity
+      effects:
+        - disclose
+        - cache: rendered-cache
+
+    cached-report:
+      service: edge-cache
+      route: GET /cdn/reports/{id}
+      auth: session
+      effects:
+        - serve: rendered-cache
+
+  lifecycle:
+    logout: true
+    revocation: false

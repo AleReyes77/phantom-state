@@ -1,0 +1,276 @@
+# A digital bank: 12 roles, 30 endpoints, 4 services, 2 tenants.
+#
+# Most endpoints are written correctly: they authenticate, check permissions,
+# check ownership and enforce tenant isolation. A handful of small decisions,
+# each defensible on its own, combine into phantom states:
+#
+#   * a statement cache shared by every customer of a bank,
+#   * a download endpoint that checks the permission but not the owner (BOLA),
+#   * a search index filled by a background job and served without checks,
+#   * a support "escalation" that grants a teller role,
+#   * a loan approval that hands off to the lending engine with its own account,
+#   * a regulatory export bucket shared across banks.
+phantom: 1
+name: Digital bank (12 roles, 30 endpoints, 4 services)
+description: >
+  Two banks (tenants) share one platform made of an API gateway, a core banking
+  service, a lending engine and a reporting service.
+
+security:
+  tenants: [northwind, contoso]
+
+  roles:
+    customer:
+      permissions: [accounts:read@own, accounts:write@own, payments:create@own]
+    premium-customer:
+      permissions: [loans:read@own]
+      inherits: [customer]
+    teller:
+      permissions: [accounts:read, accounts:write, payments:create]
+    branch-manager:
+      permissions: [payments:approve, loans:read]
+      inherits: [teller]
+    loan-officer:
+      permissions: [loans:read, loans:write]
+    credit-committee:
+      permissions: [loans:approve]
+      inherits: [loan-officer]
+    kyc-analyst:
+      permissions: [kyc:read, kyc:write]
+    compliance-officer:
+      permissions: [kyc:read, audit:read, reports:download]
+    auditor:
+      permissions: [audit:read, reports:download]
+    support-agent:
+      permissions: [tickets:read, tickets:write, accounts:lookup]
+    fraud-analyst:
+      permissions: [fraud:read, fraud:write, accounts:read]
+    platform-admin:
+      permissions: [admin:roles]
+
+  users:
+    carla: { roles: [customer],         tenant: northwind }
+    emma:  { roles: [premium-customer], tenant: northwind }
+    tomas: { roles: [teller],           tenant: northwind }
+    sofia: { roles: [support-agent],    tenant: contoso }
+
+  resources:
+    carla-account:   { tenant: northwind, owner: carla, read: accounts:read, write: accounts:write, sensitivity: high }
+    emma-account:    { tenant: northwind, owner: emma,  read: accounts:read, write: accounts:write, sensitivity: high }
+    northwind-loans: { tenant: northwind, read: loans:read, write: loans:approve, sensitivity: critical }
+    contoso-kyc:     { tenant: contoso,   read: kyc:read,   write: kyc:write,     sensitivity: critical }
+
+  services:
+    api-gateway:  { permissions: [] }
+    core-banking: { permissions: [accounts:read, accounts:write] }
+    lending:      { permissions: [loans:read, loans:approve] }
+    reporting:    { permissions: [audit:read] }
+
+  stores:
+    statement-cache: { scope: tenant }  # one cache per bank
+    search-index:    { scope: global }
+    export-bucket:   { scope: global }
+
+  endpoints:
+    # ------------------------------------------------------------ api-gateway (8)
+    get-account:
+      service: api-gateway
+      route: GET /accounts/{id}
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects: [disclose]
+    update-account:
+      service: api-gateway
+      route: PATCH /accounts/{id}
+      authorize: { permission: resource.write }
+      tenant_check: true
+      effects:
+        - modify
+        - forward: { to: index-account, identity: service }
+    create-payment:
+      service: api-gateway
+      route: POST /accounts/{id}/payments
+      authorize: { permission: payments:create }
+      tenant_check: true
+      effects:
+        - forward: { to: post-ledger, identity: caller }
+    search-accounts:
+      service: api-gateway
+      route: GET /search?q=
+      effects:
+        - serve: search-index
+    get-statement:
+      service: api-gateway
+      route: GET /accounts/{id}/statement
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects:
+        - forward: { to: render-statement, identity: caller }
+    download-statement:
+      service: api-gateway
+      route: GET /statements/{id}.pdf
+      authorize: { permission: resource.read, object_level: false }
+      tenant_check: true
+      effects:
+        - serve: statement-cache
+    support-lookup:
+      service: api-gateway
+      route: GET /support/accounts/{id}
+      authorize: { permission: accounts:lookup }
+      effects: [disclose]
+    support-escalation:
+      service: api-gateway
+      route: POST /support/escalate
+      resource: false
+      authorize: { permission: tickets:write }
+      effects:
+        - grant_role: teller
+
+    # ------------------------------------------------------------ core-banking (8)
+    post-ledger:
+      service: core-banking
+      kind: internal
+      route: queue://ledger
+      authorize: { permission: payments:create, subject: identity }
+      effects: [modify]
+    index-account:
+      service: core-banking
+      kind: internal
+      route: job://search-indexer
+      effects:
+        - cache: search-index
+    account-history:
+      service: core-banking
+      route: GET /accounts/{id}/history
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects: [disclose]
+    close-account:
+      service: core-banking
+      route: DELETE /accounts/{id}
+      authorize: { permission: resource.write }
+      tenant_check: true
+      effects: [modify]
+    account-alerts:
+      service: core-banking
+      route: GET /accounts/{id}/alerts
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects: [disclose]
+    freeze-account:
+      service: core-banking
+      route: POST /accounts/{id}/freeze
+      authorize: { permission: fraud:write }
+      tenant_check: true
+      effects: [modify]
+    kyc-upload:
+      service: core-banking
+      route: POST /kyc/{id}
+      authorize: { permission: resource.write }
+      tenant_check: true
+      effects: [modify]
+    kyc-review:
+      service: core-banking
+      route: GET /kyc/{id}
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects: [disclose]
+
+    # ------------------------------------------------------------ lending (7)
+    view-loan-book:
+      service: lending
+      route: GET /loans/{id}
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects: [disclose]
+    update-loan-book:
+      service: lending
+      route: PATCH /loans/{id}
+      authorize: { permission: loans:write }
+      tenant_check: true
+      effects: [modify]
+    approve-loan:
+      service: lending
+      route: POST /loans/{id}/approve
+      authorize: { permission: loans:approve }
+      tenant_check: true
+      effects:
+        - forward: { to: book-loan, identity: service }
+    book-loan:
+      service: lending
+      kind: internal
+      route: queue://loan-booking
+      authorize: { permission: resource.write, subject: identity }
+      effects: [modify]
+    loan-risk-score:
+      service: lending
+      route: GET /loans/{id}/risk
+      authorize: { permission: loans:read }
+      tenant_check: true
+      effects: [disclose]
+    export-loans:
+      service: lending
+      route: POST /loans/{id}/export
+      authorize: { permission: resource.read }
+      tenant_check: true
+      effects:
+        - cache: export-bucket
+    loan-simulator:
+      service: lending
+      route: POST /loans/simulate
+      resource: false
+      authorize: { permission: loans:read }
+      effects: []
+
+    # ------------------------------------------------------------ reporting (7)
+    render-statement:
+      service: reporting
+      kind: internal
+      route: POST /internal/statements/render
+      authorize: { permission: resource.read, subject: identity }
+      effects:
+        - disclose
+        - cache: statement-cache
+    audit-trail:
+      service: reporting
+      route: GET /audit/{id}
+      authorize: { permission: audit:read }
+      tenant_check: true
+      effects: [disclose]
+    compliance-report:
+      service: reporting
+      route: GET /compliance/{id}
+      authorize: { permission: kyc:read }
+      tenant_check: true
+      effects: [disclose]
+    fraud-dashboard:
+      service: reporting
+      route: GET /fraud/{id}
+      authorize: { permission: fraud:read }
+      tenant_check: true
+      effects: [disclose]
+    regulatory-export:
+      service: reporting
+      route: POST /regulatory/{id}/export
+      authorize: { permission: audit:read }
+      tenant_check: true
+      effects:
+        - cache: export-bucket
+    download-export:
+      service: reporting
+      route: GET /exports/{id}
+      authorize: { permission: reports:download }
+      effects:
+        - serve: export-bucket
+    purge-exports:
+      service: reporting
+      route: DELETE /exports/{id}
+      authorize: { permission: audit:read }
+      tenant_check: true
+      effects:
+        - purge: export-bucket
+
+  lifecycle:
+    logout: true
+    revocation: true
+    revocation_ends_sessions: true

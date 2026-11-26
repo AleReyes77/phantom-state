@@ -1,0 +1,17 @@
+{
+  "name": "phantom-state",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PHANTOM STATE — find the security states a system should never reach.",
+  "license": "MIT",
+  "workspaces": ["sdk", "dashboard"],
+  "scripts": {
+    "build": "npm run build -w sdk && npm run build -w dashboard",
+    "test": "npm test -w sdk && npm test -w dashboard",
+    "typecheck": "npm run typecheck -w sdk && npm run typecheck -w dashboard",
+    "dev": "npm run dev -w dashboard"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

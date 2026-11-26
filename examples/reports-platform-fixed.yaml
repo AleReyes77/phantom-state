@@ -1,0 +1,67 @@
+# The reports platform after applying PHANTOM STATE's remediation plan.
+#
+#   * the API forwards the end user's identity instead of its service account,
+#   * the renderer authorises that identity and enforces tenant isolation,
+#   * the cache is partitioned per user.
+#
+# `phantom diff confused-deputy-cache.yaml reports-platform-fixed.yaml` shows
+# every phantom state of the original model as fixed, and `phantom scan`
+# proves every invariant of this one.
+phantom: 1
+name: Reports platform (fixed)
+description: The same three services, with identity propagation and a per-user cache.
+
+security:
+  tenants: [acme, globex]
+
+  roles:
+    viewer:
+      permissions: [reports:read]
+    hr-analyst:
+      permissions: [payroll:read]
+      inherits: [viewer]
+
+  users:
+    alice:   { roles: [hr-analyst], tenant: acme }
+    bob:     { roles: [viewer],     tenant: acme }
+    mallory: { roles: [viewer],     tenant: globex }
+
+  resources:
+    acme-payroll:  { tenant: acme, read: payroll:read, sensitivity: critical }
+    acme-q3-sales: { tenant: acme, read: reports:read, sensitivity: medium }
+
+  services:
+    reports-api:     { permissions: [reports:read] }
+    report-renderer: { permissions: [] }
+    edge-cache:      { permissions: [] }
+
+  stores:
+    rendered-cache: { scope: user }
+
+  endpoints:
+    get-report:
+      service: reports-api
+      route: GET /reports/{id}
+      authorize: { permission: reports:read }
+      effects:
+        - forward: { to: render, identity: caller }
+
+    render:
+      service: report-renderer
+      kind: internal
+      route: POST /internal/render
+      authorize: { permission: resource.read, subject: identity }
+      tenant_check: true
+      effects:
+        - disclose
+        - cache: rendered-cache
+
+    cached-report:
+      service: edge-cache
+      route: GET /cdn/reports/{id}
+      effects:
+        - serve: rendered-cache
+
+  lifecycle:
+    logout: true
+    revocation: false

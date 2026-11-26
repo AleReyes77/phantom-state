@@ -1,0 +1,66 @@
+# PHANTOM STATE: PostgreSQL + engine (REST API) + dashboard.
+#
+#   docker compose up --build
+#   open http://localhost:8080
+#
+# Ports are bound to 127.0.0.1 on purpose. Set POSTGRES_PASSWORD and
+# PHANTOM_API_KEY in a .env file before exposing anything beyond localhost.
+name: phantom-state
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: phantom
+      POSTGRES_USER: phantom
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-phantom-dev-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U phantom -d phantom"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+    restart: unless-stopped
+
+  engine:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile
+    environment:
+      PHANTOM_DATABASE_URL: postgresql+psycopg://phantom:${POSTGRES_PASSWORD:-phantom-dev-only}@db:5432/phantom
+      PHANTOM_API_KEY: ${PHANTOM_API_KEY:-}
+      PHANTOM_CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+      PHANTOM_MAX_CONCURRENT_SCANS: "2"
+      PHANTOM_TIME_BUDGET_CAP: "300"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks: [backend, frontend]
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    environment:
+      PHANTOM_ENGINE_URL: http://engine:8000
+      PHANTOM_API_KEY: ${PHANTOM_API_KEY:-}
+    depends_on:
+      engine:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [frontend]
+    restart: unless-stopped
+
+volumes:
+  pgdata: {}
+
+networks:
+  backend: {}
+  frontend: {}

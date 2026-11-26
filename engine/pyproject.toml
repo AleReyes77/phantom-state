@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phantom-state"
+version = "1.0.0"
+description = "Find the security states a system should never reach: state-space exploration of identities, roles, sessions, services and resources."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Alejandro Reyes" }]
+keywords = ["security", "model-checking", "access-control", "z3", "property-based-testing", "attack-graph"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Topic :: Software Development :: Testing",
+]
+dependencies = [
+  "pyyaml>=6.0",
+  "networkx>=3.2",
+  "z3-solver>=4.12",
+  "hypothesis>=6.90",
+  "rich>=13.0",
+]
+
+[project.optional-dependencies]
+api = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.27",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.1",
+  "pydantic>=2.5",
+]
+dev = [
+  "phantom-state[api]",
+  "pytest>=8.0",
+  "httpx>=0.27",
+  "ruff>=0.4",
+  "mypy>=1.8",
+  "types-PyYAML",
+]
+
+[project.scripts]
+phantom = "phantom_state.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/AleReyes77/phantom-state"
+
+[tool.setuptools.packages.find]
+include = ["phantom_state*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "C90"]
+ignore = ["S101", "E501", "C901", "B023"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = false

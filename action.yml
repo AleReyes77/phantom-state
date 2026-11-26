@@ -1,0 +1,49 @@
+name: PHANTOM STATE scan
+description: Explore a system model and fail the build when a phantom state (an unreachable-by-design security state) becomes reachable.
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  model:
+    description: Path to the model (YAML).
+    required: true
+  fail-on:
+    description: Fail when a finding reaches this risk level (critical, high, medium, low, none).
+    default: high
+  engines:
+    description: Comma separated engines (explicit, symbolic, fuzz).
+    default: explicit,symbolic
+  sarif:
+    description: Where to write the SARIF report (upload it with github/codeql-action/upload-sarif).
+    default: phantom-state.sarif
+  python-version:
+    description: Python used to run the engine.
+    default: "3.12"
+
+outputs:
+  sarif:
+    description: Path of the SARIF report.
+    value: ${{ inputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install PHANTOM STATE
+      shell: bash
+      run: pip install "${{ github.action_path }}/engine"
+    - name: Scan
+      shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+        ENGINES: ${{ inputs.engines }}
+        SARIF: ${{ inputs.sarif }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        phantom scan "$MODEL" --engines "$ENGINES" -f sarif -o "$SARIF"
+        phantom scan "$MODEL" --engines "$ENGINES" -f markdown -o phantom-state.md
+        cat phantom-state.md >> "$GITHUB_STEP_SUMMARY"
+        phantom scan "$MODEL" --engines "$ENGINES" --fail-on "$FAIL_ON" --no-color

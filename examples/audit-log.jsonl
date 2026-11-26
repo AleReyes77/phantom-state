@@ -1,0 +1,9 @@
+# Audit log of the reports platform (examples/confused-deputy-cache.yaml).
+# One JSON object per line: {"ts", "action", "params"}. Values may use the
+# original names (acme-payroll) or the model identifiers (acme_payroll).
+{"ts": "2026-11-20T09:00:01Z", "action": "login", "params": {"user": "alice"}}
+{"ts": "2026-11-20T09:00:07Z", "action": "get_report", "params": {"user": "alice", "resource": "acme-payroll"}}
+{"ts": "2026-11-20T09:00:08Z", "action": "render_via_get_report", "params": {"user": "alice", "resource": "acme-payroll"}}
+{"ts": "2026-11-20T09:12:40Z", "action": "login", "params": {"user": "mallory"}}
+{"ts": "2026-11-20T09:12:55Z", "action": "cached_report", "params": {"user": "mallory", "resource": "acme-payroll"}}
+{"ts": "2026-11-20T09:13:30Z", "action": "logout", "params": {"user": "mallory"}}

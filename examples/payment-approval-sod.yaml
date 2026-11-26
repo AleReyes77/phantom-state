@@ -1,0 +1,113 @@
+# Separation of duties, written directly in the core modelling language.
+#
+# No security layer here: domains, variables, actions and invariants are written
+# by hand. The rule is the classic four-eyes principle — whoever creates a
+# payment must not be the one who approves it. Each action is individually
+# guarded, but delegation plus a "self-service" shortcut combine into a state
+# where one person both created and approved a large payment.
+phantom: 1
+name: Payment approvals (four-eyes principle)
+description: Payments are created, delegated and approved by different clerks.
+
+domains:
+  Clerk: [ana, ben, cleo]
+  Payment: [p1, p2]
+  Status: [draft, pending, approved, paid]
+
+constants:
+  approver:
+    type: bool
+    index: [Clerk]
+    values: [cleo]
+    description: who may approve payments
+  limit:
+    type: int[0..3]
+    default: 2
+    description: amounts above this need a second approver
+
+variables:
+  status:
+    type: Status
+    index: [Payment]
+    default: draft
+  creator:
+    type: bool
+    index: [Payment, Clerk]
+  approved_by:
+    type: bool
+    index: [Payment, Clerk]
+  amount:
+    type: int[0..3]
+    index: [Payment]
+  delegate:
+    type: bool
+    index: [Clerk]
+    description: approval rights delegated by an approver while away
+
+actions:
+  create:
+    params: { c: Clerk, p: Payment }
+    guard: status[p] == draft
+    effect: |
+      creator[p, c] := true
+      status[p] := pending
+    description: "{c} creates payment {p}"
+    actor: c
+
+  raise_amount:
+    params: { c: Clerk, p: Payment }
+    guard: status[p] in {pending, approved} and creator[p, c] and amount[p] < 3
+    effect: amount[p] := amount[p] + 1
+    description: "{c} raises the amount of {p}"
+    actor: c
+    hint: Freeze the amount once a payment is approved, or reset its approvals when the amount changes.
+
+  delegate_rights:
+    params: { from: Clerk, to: Clerk }
+    guard: approver[from] and from != to
+    effect: delegate[to] := true
+    description: "{from} delegates approval rights to {to}"
+    actor: from
+    hint: Delegation must exclude clerks with payments pending their approval.
+
+  approve:
+    params: { c: Clerk, p: Payment }
+    guard: status[p] == pending and (approver[c] or delegate[c]) and not approved_by[p, c]
+    effect: |
+      approved_by[p, c] := true
+      if amount[p] <= limit or count(x in Clerk: approved_by[p, x]) >= 1 {
+        status[p] := approved
+      }
+    description: "{c} approves payment {p}"
+    actor: c
+    hint: Reject approvals from the payment's creator.
+
+  pay:
+    params: { p: Payment }
+    guard: status[p] == approved
+    effect: status[p] := paid
+    description: "the bank executes payment {p}"
+    actor: environment
+    essential: true
+
+invariants:
+  four_eyes:
+    always: "forall p in Payment: forall c in Clerk: not (creator[p, c] and approved_by[p, c])"
+    severity: critical
+    category: separation-of-duties
+    title: "{c} both created and approved payment {p}"
+    description: The creator of a payment approved it.
+    recommendation: Enforce creator != approver at approval time, including for delegates.
+
+  paid_means_approved:
+    always: "forall p in Payment: status[p] == paid => exists c in Clerk: approved_by[p, c]"
+    severity: high
+    category: integrity
+    title: "payment {p} was paid without any approval"
+
+  big_payments_need_two:
+    never: "exists p in Payment: status[p] == paid and amount[p] > limit and count(c in Clerk: approved_by[p, c]) < 2"
+    severity: high
+    category: separation-of-duties
+    title: "payment {p} above the limit was paid with a single approval"
+    recommendation: Re-check the approval count when the amount changes after an approval.
