@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Dashboard redesign: dark theme with translucent panels and softer colours, a side menu with icons and a top bar with the scan status.
+* Phantom states page: summary banner, key figures, the attack path as a chain of steps and the values of the state at the last step.
+* Attack graph: reads left to right, with a different shape per kind of state, zoom controls, chokepoints and a list of attack paths that light up their steps on the graph.
+* Updated dashboard screenshots.
+
 ## 1.0.0 — 2026-11-26
 
 First release.

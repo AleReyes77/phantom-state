@@ -1,5 +1,5 @@
 import "./styles.css";
-import { clear, h } from "./dom";
+import { clear, h, icon, plural, type IconName } from "./dom";
 import { client, go, state, subscribe, update, type View } from "./store";
 import { findingsView } from "./views/findings";
 import { destroyGraph, graphView } from "./views/graph";
@@ -7,40 +7,96 @@ import { historyView, refreshHistory } from "./views/history";
 import { checkModel, modelView } from "./views/model";
 import { scanView } from "./views/scan";
 
-const STEPS: { id: View; label: string }[] = [
-  { id: "model", label: "Model" },
-  { id: "scan", label: "Scan" },
-  { id: "findings", label: "Phantom states" },
-  { id: "graph", label: "Attack graph" },
+const NAV: { group: string; items: { id: View; label: string; icon: IconName }[] }[] = [
+  {
+    group: "Model",
+    items: [
+      { id: "model", label: "Model specification", icon: "spec" },
+      { id: "scan", label: "Scan settings", icon: "scan" },
+    ],
+  },
+  {
+    group: "Results",
+    items: [
+      { id: "findings", label: "Phantom states", icon: "ghost" },
+      { id: "graph", label: "Attack graph", icon: "graph" },
+    ],
+  },
+  { group: "History", items: [{ id: "history", label: "Past scans", icon: "clock" }] },
 ];
 
-function rail(): HTMLElement {
+const TITLES: Record<View, string> = {
+  model: "Model specification",
+  scan: "Scan settings",
+  findings: "Phantom states",
+  graph: "Attack graph",
+  history: "Past scans",
+};
+
+function sidebar(): HTMLElement {
   const count = state.report?.summary.findings;
   return h(
     "nav",
-    { class: "rail", "aria-label": "Sections" },
-    h("a", { class: "brand", href: "#model", "aria-label": "PHANTOM STATE" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", {}, "Phantom", h("br"), "State")),
+    { class: "side", "aria-label": "Sections" },
     h(
-      "ol",
-      {},
-      STEPS.map((s, i) =>
+      "a",
+      { class: "brand", href: "#model" },
+      h("span", { class: "mark", "aria-hidden": "true" }),
+      h("span", { class: "brand-text" }, h("strong", {}, "Phantom State"), h("small", {}, "State-space security verification")),
+    ),
+    NAV.map((g) =>
+      h(
+        "div",
+        { class: "nav-group" },
+        h("p", { class: "nav-label" }, g.group),
         h(
-          "li",
+          "ul",
           {},
-          h(
-            "a",
-            { href: `#${s.id}`, class: state.view === s.id ? "on" : "", "aria-current": state.view === s.id ? "page" : undefined },
-            h("span", { class: "n" }, String(i + 1)),
-            h("span", {}, s.label),
-            s.id === "findings" && count !== undefined ? h("span", { class: `count ${count ? "bad" : "good"}` }, String(count)) : null,
+          g.items.map((it) =>
+            h(
+              "li",
+              {},
+              h(
+                "a",
+                { href: `#${it.id}`, class: state.view === it.id ? "on" : "", "aria-current": state.view === it.id ? "page" : undefined },
+                icon(it.icon),
+                h("span", {}, it.label),
+                it.id === "findings" && count !== undefined ? h("span", { class: `count ${count ? "bad" : "good"}` }, String(count)) : null,
+              ),
+            ),
           ),
         ),
       ),
     ),
-    h("a", { href: "#history", class: `aside-link ${state.view === "history" ? "on" : ""}` }, "Past scans"),
+  );
+}
+
+function topbar(): HTMLElement {
+  const name = state.report?.model.name ?? state.summary?.name;
+  const n = state.report?.summary.findings;
+  const critical = state.report?.summary.by_risk.critical ?? 0;
+  return h(
+    "header",
+    { class: "topbar" },
     h(
       "p",
-      { class: `engine-status ${state.online ? "up" : state.online === false ? "down" : ""}` },
+      { class: "crumbs" },
+      name ? [h("span", {}, name), h("span", { class: "sep", "aria-hidden": "true" }, "/")] : null,
+      h("strong", {}, TITLES[state.view]),
+    ),
+    h("span", { class: "grow" }),
+    n !== undefined
+      ? h(
+          "a",
+          { href: "#findings", class: `pill ${n ? "bad" : "good"}` },
+          h("i", { class: "dot", "aria-hidden": "true" }),
+          n ? `${plural(n, "phantom state")} found${critical ? `, ${critical} critical` : ""}` : "No phantom states found",
+        )
+      : null,
+    h(
+      "p",
+      { class: `pill engine-pill ${state.online ? "up" : state.online === false ? "down" : ""}`, role: "status" },
+      h("i", { class: "dot", "aria-hidden": "true" }),
       state.online === null ? "Connecting to the engine" : state.online ? `Engine ${state.version} connected` : "Engine offline: start it with phantom serve",
     ),
   );
@@ -61,7 +117,7 @@ function render(): void {
     graph: graphView,
     history: historyView,
   };
-  root.append(rail(), h("main", { id: "main", tabindex: "-1" }, views[state.view]()));
+  root.append(sidebar(), h("div", { class: "frame" }, topbar(), h("main", { id: "main", tabindex: "-1" }, views[state.view]())));
   window.scrollTo(0, scrollY);
 }
 
