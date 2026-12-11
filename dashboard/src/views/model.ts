@@ -1,5 +1,5 @@
 import { PhantomApiError } from "@phantom-state/sdk";
-import { h, plural } from "../dom";
+import { h, icon, plural, tile } from "../dom";
 import { client, go, state, update } from "../store";
 
 async function check(): Promise<void> {
@@ -23,9 +23,14 @@ function pickExample(id: string): void {
   void check();
 }
 
+function lineCount(source: string): string {
+  return plural(source.split("\n").length, "line");
+}
+
 function editor(): HTMLElement {
   const lines = state.source.split("\n").length;
   const bad = state.modelError?.line ?? null;
+  const count = h("span", { class: "panel-bar-note" }, lineCount(state.source));
   const gutter = h(
     "pre",
     { class: "gutter", "aria-hidden": "true" },
@@ -43,6 +48,7 @@ function editor(): HTMLElement {
       const n = t.value.split("\n").length;
       if (gutter.childElementCount !== n) {
         gutter.replaceChildren(...Array.from({ length: n }, (_, i) => h("span", {}, String(i + 1), "\n")));
+        count.textContent = lineCount(t.value);
       }
     },
     onscroll: (e: Event) => {
@@ -60,7 +66,13 @@ function editor(): HTMLElement {
     },
   });
   area.value = state.source;
-  return h("div", { class: "editor" }, gutter, area);
+  const example = state.examples.find((x) => x.id === state.exampleId);
+  return h(
+    "div",
+    { class: "panel editor-panel" },
+    h("div", { class: "panel-bar" }, icon("spec", 16), h("span", {}, example ? `${example.id}.yaml` : "model.yaml"), h("span", { class: "grow" }), count),
+    h("div", { class: "editor" }, gutter, area),
+  );
 }
 
 function summaryPanel(): HTMLElement {
@@ -69,7 +81,7 @@ function summaryPanel(): HTMLElement {
     return h(
       "aside",
       { class: "panel error-panel", role: "alert" },
-      h("h3", {}, "The model does not load"),
+      h("h2", {}, "The model does not load"),
       h("p", {}, err.message),
       err.path ? h("p", { class: "muted" }, `In ${err.path}${err.line ? `, line ${err.line}` : ""}.`) : null,
       err.hint ? h("p", { class: "hint" }, err.hint) : null,
@@ -80,37 +92,39 @@ function summaryPanel(): HTMLElement {
     return h(
       "aside",
       { class: "panel quiet" },
-      h("h3", {}, "Nothing checked yet"),
+      h("h2", {}, "Nothing checked yet"),
       h("p", { class: "muted" }, "Check the model to see how big its state space is and how it will be split for exploration."),
     );
   }
   const sec = s.security;
   return h(
     "aside",
-    { class: "panel" },
-    h("h3", {}, s.name),
+    { class: "panel summary" },
+    h("h2", {}, s.name),
     s.description ? h("p", { class: "muted" }, s.description) : null,
     h(
-      "dl",
-      { class: "facts" },
-      sec ? [h("dt", {}, "System"), h("dd", {}, `${plural(sec.services ?? 0, "service")}, ${plural(sec.endpoints ?? 0, "endpoint")}, ${plural(sec.roles ?? 0, "role")}, ${plural(sec.users ?? 0, "user")}`)] : null,
-      h("dt", {}, "State"),
-      h("dd", {}, `${plural(s.slots, "concrete variable")}, about 10`, h("sup", {}, String(s.state_space_log10)), " states"),
-      h("dt", {}, "Transitions"),
-      h("dd", {}, `${plural(s.rules.length, "rule")} expanded into ${plural(s.ground_actions, "concrete action")}`),
-      h("dt", {}, "Checks"),
-      h("dd", {}, `${plural(s.invariants.length, "invariant")}, ${plural(s.obligations, "obligation")}`),
-      h("dt", {}, "Slices"),
-      h("dd", {}, `${plural(s.slices, "independent slice")}, the largest with ${plural(s.largest_slice_slots, "variable")}`),
+      "div",
+      { class: "tiles two" },
+      tile("State space", ["10", h("sup", {}, String(s.state_space_log10))], `possible states from ${plural(s.slots, "concrete variable")}`),
+      tile("Concrete actions", s.ground_actions.toLocaleString(), `expanded from ${plural(s.rules.length, "rule")}`),
+      tile("Invariants", s.invariants.length, `checked as ${plural(s.obligations, "obligation")}`),
+      tile("Slices", s.slices, `the largest with ${plural(s.largest_slice_slots, "variable")}`),
     ),
-    h("h4", {}, "Invariants"),
+    sec
+      ? h(
+          "p",
+          { class: "system-line" },
+          `${plural(sec.services ?? 0, "service")}, ${plural(sec.endpoints ?? 0, "endpoint")}, ${plural(sec.roles ?? 0, "role")} and ${plural(sec.users ?? 0, "user")}.`,
+        )
+      : null,
+    h("h3", {}, "Invariants"),
     h(
       "ul",
       { class: "plain" },
       s.invariants.map((i) => h("li", {}, h("code", {}, i.name), h("span", { class: `sev ${i.severity}` }, i.severity))),
     ),
-    s.warnings.length ? [h("h4", {}, "Warnings"), h("ul", { class: "warnings" }, s.warnings.map((w) => h("li", {}, w)))] : null,
-    h("button", { class: "primary", onclick: () => go("scan") }, "Set up the scan"),
+    s.warnings.length ? [h("h3", {}, "Warnings"), h("ul", { class: "warnings" }, s.warnings.map((w) => h("li", {}, w)))] : null,
+    h("button", { class: "primary", onclick: () => go("scan") }, icon("scan", 16), "Set up the scan"),
   );
 }
 
@@ -151,9 +165,9 @@ export function modelView(): HTMLElement {
       { class: "toolbar" },
       select,
       file,
-      h("label", { for: "model-file", class: "button" }, "Open a file"),
+      h("label", { for: "model-file", class: "button" }, icon("upload", 16), "Open a file"),
       h("span", { class: "grow" }),
-      h("button", { class: "primary", onclick: () => void check(), disabled: !state.online, title: "Ctrl+Enter" }, "Check model"),
+      h("button", { class: "primary", onclick: () => void check(), disabled: !state.online, title: "Ctrl+Enter" }, icon("shield", 16), "Check model"),
     ),
     h("div", { class: "split" }, editor(), summaryPanel()),
   );

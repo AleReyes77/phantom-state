@@ -1,5 +1,5 @@
 import type { EngineName } from "@phantom-state/sdk";
-import { h } from "../dom";
+import { h, icon } from "../dom";
 import { client, go, state, update } from "../store";
 
 const ENGINES: { id: EngineName; name: string; what: string }[] = [
@@ -59,7 +59,7 @@ function numberField(label: string, key: "max_states" | "bmc_depth" | "fuzz_exam
 
 function progress(): HTMLElement | null {
   if (!state.running && !state.runError) return null;
-  if (state.runError) return h("div", { class: "panel error-panel", role: "alert" }, h("h3", {}, "The scan did not finish"), h("p", {}, state.runError));
+  if (state.runError) return h("div", { class: "panel error-panel", role: "alert" }, h("h2", {}, "The scan did not finish"), h("p", {}, state.runError));
   const p = state.scan?.progress;
   const stage = p?.stage ?? state.scan?.status ?? "starting";
   const label: Record<string, string> = {
@@ -114,7 +114,7 @@ export function scanView(): HTMLElement {
     ),
     h(
       "div",
-      { class: "fields" },
+      { class: "panel fields" },
       numberField("States per slice", "max_states", 100, 1_000_000, "Exhaustive search stops a slice after this many states."),
       numberField("Solver depth", "bmc_depth", 0, 60, "How many steps Z3 unrolls."),
       numberField("Random sequences", "fuzz_examples", 1, 20_000, "Per invariant, before shrinking."),
@@ -129,7 +129,12 @@ export function scanView(): HTMLElement {
     h(
       "div",
       { class: "toolbar" },
-      h("button", { class: "primary big", onclick: () => void runScan(), disabled: state.running || !state.online || !state.source.trim() || state.options.engines.length === 0 }, state.running ? "Scanning…" : "Run the scan"),
+      h(
+        "button",
+        { class: "primary big", onclick: () => void runScan(), disabled: state.running || !state.online || !state.source.trim() || state.options.engines.length === 0 },
+        icon("play", 18),
+        state.running ? "Scanning…" : "Run the scan",
+      ),
       state.online === false ? h("span", { class: "muted" }, "The engine is offline. Start it with phantom serve.") : null,
     ),
     progress(),

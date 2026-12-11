@@ -1,5 +1,5 @@
 import type { Finding, ReportFormat, ScanReport, Verdict } from "@phantom-state/sdk";
-import { download, fmt, h, plural } from "../dom";
+import { download, fmt, h, icon, plural, tile } from "../dom";
 import { client, go, state, update } from "../store";
 
 const VERDICT_TEXT: Record<Verdict["status"], string> = {
@@ -33,7 +33,7 @@ export function openReportButton(): HTMLElement[] {
       if (f) loadReportFile(f);
     },
   });
-  return [input, h("label", { for: "report-file", class: "button" }, "Open a JSON report")];
+  return [input, h("label", { for: "report-file", class: "button" }, icon("upload", 16), "Open a JSON report")];
 }
 
 function empty(): HTMLElement {
@@ -41,29 +41,105 @@ function empty(): HTMLElement {
     "section",
     { class: "view" },
     h("header", { class: "view-head" }, h("h1", {}, "No scan yet"), h("p", { class: "lede" }, "Run a scan, or open a report saved with phantom scan model.yaml -f json -o report.json.")),
-    h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => go("scan") }, "Set up a scan"), ...openReportButton()),
+    h("div", { class: "toolbar" }, h("button", { class: "primary", onclick: () => go("scan") }, icon("scan", 16), "Set up a scan"), ...openReportButton()),
   );
 }
 
-function verdictTable(r: ScanReport): HTMLElement {
+/* ------------------------------------------------------------------ top of the page */
+
+function banner(r: ScanReport): HTMLElement {
+  const n = r.summary.findings;
+  const worst = [...r.findings].sort((a, b) => b.risk.score - a.risk.score)[0];
   return h(
-    "table",
-    { class: "verdicts" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Invariant"), h("th", {}, "Result"), h("th", { class: "num" }, "Instances"), h("th", {}, "Decided by"))),
+    "header",
+    { class: `banner ${n ? "bad" : "good"}` },
+    h("span", { class: "banner-icon" }, icon(n ? "alert" : "shield", 22)),
     h(
-      "tbody",
-      {},
-      r.verdicts.map((v) =>
-        h(
-          "tr",
-          {},
-          h("td", {}, h("code", {}, v.invariant), h("div", { class: "muted small" }, v.description)),
-          h("td", {}, h("span", { class: `verdict ${v.status}` }, VERDICT_TEXT[v.status])),
-          h("td", { class: "num" }, `${v.obligations.violated} of ${v.obligations.total} broken`),
-          h("td", { class: "small" }, Object.entries(v.methods).map(([k, n]) => h("div", {}, `${k} (${n})`))),
-        ),
+      "div",
+      { class: "banner-text" },
+      h("p", { class: "banner-model" }, r.model.name),
+      h("h1", {}, n ? `${plural(n, "phantom state")} reachable` : "No phantom state is reachable"),
+      h(
+        "p",
+        {},
+        n && worst
+          ? `The worst: ${worst.title}. Each step on the way is allowed by the model's own rules.`
+          : "Every invariant held in all the states the engines explored.",
       ),
     ),
+    n && worst ? h("p", { class: `banner-risk ${worst.risk.label}` }, h("b", {}, worst.risk.score.toFixed(1)), h("span", {}, `highest risk, ${worst.risk.label}`)) : null,
+  );
+}
+
+function tiles(r: ScanReport): HTMLElement {
+  const st = r.model.stats;
+  const n = r.summary.findings;
+  const byRisk = Object.entries(r.summary.by_risk)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${v} ${k}`)
+    .join(", ");
+  return h(
+    "div",
+    { class: "tiles five" },
+    tile("Explored states", (st.explored_states ?? 0).toLocaleString(), ["of about 10", h("sup", {}, String(st.state_space_log10)), " possible"]),
+    tile("Invariants broken", `${r.summary.violated_invariants} of ${r.verdicts.length}`, `${r.summary.proved_invariants} proved`, r.summary.violated_invariants ? "bad" : "good"),
+    tile("Phantom states", n, n ? byRisk : "none reachable", n ? "bad" : "good"),
+    tile("Slices", st.slices, `the largest with ${plural(st.largest_slice_slots, "variable")}`),
+    tile("Scan time", `${(r.duration_ms / 1000).toFixed(1)} s`, Object.keys(r.engines).join(", ")),
+  );
+}
+
+function exportBar(r: ScanReport): HTMLElement {
+  const scanId = state.scan?.id;
+  const formats: [ReportFormat, string][] = [
+    ["html", "HTML report"],
+    ["sarif", "SARIF"],
+    ["markdown", "Markdown"],
+    ["json", "JSON"],
+  ];
+  return h(
+    "div",
+    { class: "toolbar" },
+    formats.map(([fmtId, label]) =>
+      h(
+        "button",
+        {
+          onclick: async () => {
+            const base = `phantom-${r.model.hash}`;
+            if (fmtId === "json" || !scanId) {
+              download(`${base}.json`, JSON.stringify(r, null, 2), "application/json");
+              return;
+            }
+            download(`${base}.${fmtId === "markdown" ? "md" : fmtId}`, await client.report(scanId, fmtId));
+          },
+          disabled: fmtId !== "json" && !scanId,
+        },
+        icon("download", 16),
+        `Save ${label}`,
+      ),
+    ),
+    h("span", { class: "grow" }),
+    ...openReportButton(),
+  );
+}
+
+/* ------------------------------------------------------------------ one phantom state */
+
+/** The attack path as a chain of rules, ending in the phantom state. */
+function flow(f: Finding): HTMLElement {
+  return h(
+    "ol",
+    { class: "flow", "aria-label": "Attack path" },
+    h("li", { class: "start" }, h("span", { class: "rule" }, "Initial state")),
+    f.trace.map((s) =>
+      h(
+        "li",
+        { class: [s.chokepoint ? "choke" : "", s.actor === "environment" ? "env" : ""].join(" ").trim() },
+        h("span", { class: "rule" }, s.rule),
+        Object.keys(s.params).length ? h("small", {}, Object.values(s.params).join(", ")) : null,
+      ),
+    ),
+    h("li", { class: "phantom" }, h("span", { class: "rule" }, "Phantom state"), h("small", {}, f.invariant)),
   );
 }
 
@@ -93,19 +169,46 @@ function strip(f: Finding): HTMLElement {
   );
 }
 
+/** The variables at the last step, with the ones that break the invariant marked. */
+function snapshot(f: Finding): HTMLElement {
+  const hit = new Set(f.conditions.map((c) => c.var));
+  return h(
+    "aside",
+    { class: "snapshot" },
+    h("h3", {}, "State at the last step"),
+    h("p", { class: "muted small" }, "Marked values are the ones that break the invariant."),
+    h(
+      "table",
+      { class: "kv" },
+      h(
+        "tbody",
+        {},
+        Object.entries(f.final_state).map(([k, v]) =>
+          h("tr", { class: hit.has(k) ? "hit" : "" }, h("th", { scope: "row" }, h("code", {}, k)), h("td", {}, h("code", {}, fmt(v)))),
+        ),
+      ),
+    ),
+  );
+}
+
 function detail(f: Finding): HTMLElement {
   return h(
     "article",
-    { class: "detail", "aria-live": "polite" },
+    { class: "panel detail", "aria-live": "polite" },
     h(
       "header",
-      {},
+      { class: "detail-head" },
       h("p", { class: `risk ${f.risk.label}` }, h("b", {}, f.risk.score.toFixed(1)), ` ${f.risk.label} risk`),
       h("h2", {}, f.title),
       h("p", { class: "muted" }, `Breaks ${f.invariant}. Found by ${f.engines.join(", ")} in ${plural(f.depth, "step")}.`),
     ),
-    h("h3", {}, "How the system gets there"),
-    strip(f),
+    flow(f),
+    h(
+      "div",
+      { class: "detail-body" },
+      h("div", {}, h("h3", {}, "How the system gets there"), strip(f)),
+      snapshot(f),
+    ),
     f.alternatives.length
       ? [
           h("h3", {}, "Fixing that step is not enough"),
@@ -115,7 +218,12 @@ function detail(f: Finding): HTMLElement {
         ]
       : null,
     f.hints.length || f.recommendation
-      ? [h("h3", {}, "How to fix it"), h("ul", { class: "fixes" }, f.hints.map((x) => h("li", {}, x)), f.recommendation ? h("li", {}, f.recommendation) : null)]
+      ? h(
+          "div",
+          { class: "fix-box" },
+          h("h3", {}, "How to fix it"),
+          h("ul", { class: "fixes" }, f.hints.map((x) => h("li", {}, x)), f.recommendation ? h("li", {}, f.recommendation) : null),
+        )
       : null,
     f.related.length ? h("p", { class: "muted small" }, `The same steps also break ${f.related.join(", ")}.`) : null,
     h(
@@ -127,12 +235,41 @@ function detail(f: Finding): HTMLElement {
   );
 }
 
+/* ------------------------------------------------------------------ whole scan */
+
+function verdictTable(r: ScanReport): HTMLElement {
+  return h(
+    "section",
+    { class: "panel table-panel" },
+    h("h2", {}, "Invariants"),
+    h(
+      "table",
+      { class: "verdicts" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Invariant"), h("th", {}, "Result"), h("th", { class: "num" }, "Instances"), h("th", {}, "Decided by"))),
+      h(
+        "tbody",
+        {},
+        r.verdicts.map((v) =>
+          h(
+            "tr",
+            {},
+            h("td", {}, h("code", {}, v.invariant), h("div", { class: "muted small" }, v.description)),
+            h("td", {}, h("span", { class: `verdict ${v.status}` }, VERDICT_TEXT[v.status])),
+            h("td", { class: "num" }, `${v.obligations.violated} of ${v.obligations.total} broken`),
+            h("td", { class: "small" }, Object.entries(v.methods).map(([k, n]) => h("div", {}, `${k} (${n})`))),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 function remediation(r: ScanReport): HTMLElement | null {
   const plan = r.remediation;
   if (!plan.rules.length) return null;
   return h(
     "section",
-    { class: "plan" },
+    { class: "panel table-panel plan" },
     h("h2", {}, "Smallest set of fixes"),
     h(
       "p",
@@ -162,64 +299,18 @@ function remediation(r: ScanReport): HTMLElement | null {
   );
 }
 
-function exportBar(r: ScanReport): HTMLElement {
-  const scanId = state.scan?.id;
-  const formats: [ReportFormat, string][] = [
-    ["html", "HTML report"],
-    ["sarif", "SARIF"],
-    ["markdown", "Markdown"],
-    ["json", "JSON"],
-  ];
-  return h(
-    "div",
-    { class: "toolbar" },
-    formats.map(([fmtId, label]) =>
-      h(
-        "button",
-        {
-          onclick: async () => {
-            const base = `phantom-${r.model.hash}`;
-            if (fmtId === "json" || !scanId) {
-              download(`${base}.json`, JSON.stringify(r, null, 2), "application/json");
-              return;
-            }
-            download(`${base}.${fmtId === "markdown" ? "md" : fmtId}`, await client.report(scanId, fmtId));
-          },
-          disabled: fmtId !== "json" && !scanId,
-        },
-        `Save ${label}`,
-      ),
-    ),
-    h("span", { class: "grow" }),
-    ...openReportButton(),
-  );
-}
-
 export function findingsView(): HTMLElement {
   const r = state.report;
   if (!r) return empty();
   const f = r.findings.find((x) => x.id === state.selected) ?? r.findings[0];
-  const st = r.model.stats;
   const n = r.summary.findings;
   return h(
     "section",
     { class: "view" },
-    h(
-      "header",
-      { class: "view-head result" },
-      h("p", { class: "muted" }, r.model.name),
-      h("h1", { class: n ? "bad" : "good" }, n ? `${plural(n, "phantom state")} reachable` : "No phantom state is reachable"),
-      h(
-        "p",
-        { class: "lede" },
-        `Explored ${(st.explored_states ?? 0).toLocaleString()} states out of about 10`,
-        h("sup", {}, String(st.state_space_log10)),
-        ` possible ones, in ${plural(st.slices, "slice")}. ${r.summary.violated_invariants} of ${r.verdicts.length} invariants are broken and ${r.summary.proved_invariants} are proved. Took ${(r.duration_ms / 1000).toFixed(1)} s.`,
-      ),
-    ),
+    banner(r),
+    tiles(r),
     exportBar(r),
-    verdictTable(r),
-    r.consistency.length ? h("div", { class: "panel error-panel" }, h("h3", {}, "The engines disagree"), h("ul", {}, r.consistency.map((c) => h("li", {}, c)))) : null,
+    r.consistency.length ? h("div", { class: "panel error-panel" }, h("h2", {}, "The engines disagree"), h("ul", {}, r.consistency.map((c) => h("li", {}, c)))) : null,
     n
       ? h(
           "div",
@@ -240,6 +331,7 @@ export function findingsView(): HTMLElement {
           f ? detail(f) : null,
         )
       : null,
+    verdictTable(r),
     remediation(r),
   );
 }
