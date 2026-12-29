@@ -1,0 +1,59 @@
+name: Supply chain
+# Every version of main gets two statements signed by GitHub (Sigstore): which commit it came from
+# and which libraries it contains. They reveal a tampered copy and prove authorship and date.
+# Check: gh attestation verify source-<commit>.tar --repo AleReyes77/phantom-state
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # Rejects changes that add a library with a known serious flaw.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with: { fail-on-severity: high }
+
+  provenance:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Package the source
+        run: |
+          mkdir "$RUNNER_TEMP/out"
+          git archive --format=tar --prefix="phantom-state/" -o "$RUNNER_TEMP/out/source-$GITHUB_SHA.tar" HEAD
+      - name: List its libraries (SBOM)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ runner.temp }}/out/sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Sign the origin
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/out/source-*.tar
+      - name: Sign the library list
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/out/source-*.tar
+          sbom-path: ${{ runner.temp }}/out/sbom.spdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-source
+          path: ${{ runner.temp }}/out
+          retention-days: 90
